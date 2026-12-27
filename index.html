@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Mix Prep</title>
+<meta name="claude:search" content="Checks and prepares multitrack audio files for mixing. Drop in stems to see peaks, clipping, DC offset and dual mono, then export clean, numbered 24-bit WAV files.">
+<style>
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);--bg:#e9edf0;--card:#fff;--ink:#17242d;--mute:#566772;--line:#c5ced5;--go:#0b6e69;--on:#fff;--warn:#a44b12}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--bg:#14202a;--card:#1d2c38;--ink:#e6edf1;--mute:#9db0bc;--line:#364957;--go:#52c3b8;--on:#08201f;--warn:#f0a35c}}
+:root[data-theme="dark"]{color-scheme:dark;--bg:#14202a;--card:#1d2c38;--ink:#e6edf1;--mute:#9db0bc;--line:#364957;--go:#52c3b8;--on:#08201f;--warn:#f0a35c}
+*{box-sizing:border-box}html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+main{max-width:1100px;margin:auto;padding:24px 16px}h1{margin:0;font-size:2rem}p{color:var(--mute);margin:6px 0 16px}
+#drop{display:block;border:2px dashed var(--go);border-radius:8px;padding:28px;text-align:center;cursor:pointer;background:var(--card)}
+#drop:focus-within{outline:3px solid var(--go)}#file{position:absolute;opacity:0;width:1px}
+.opts{display:flex;flex-wrap:wrap;gap:12px;margin:16px 0}label.o{display:flex;flex-direction:column;font-size:.85rem;color:var(--mute);gap:4px}
+select,button{font:inherit;padding:8px 12px;border-radius:6px;border:1px solid var(--line);background:var(--card);color:var(--ink)}
+button.main{background:var(--go);color:var(--on);border:0;font-weight:600}button:disabled{opacity:.45}
+li{background:var(--card);border-bottom:1px solid var(--line);padding:12px;overflow-wrap:anywhere}ol{list-style:none;padding:0}
+canvas{width:100%;max-width:300px;display:block;color:var(--go)}small{color:var(--mute)}.w{color:var(--warn)}
+#wrap{overflow-x:auto}table{border-collapse:collapse;width:100%;background:var(--card);font-size:.82rem;font-variant-numeric:tabular-nums;white-space:nowrap}th,td{padding:7px 9px;border-bottom:1px solid var(--line);text-align:left}tr[aria-selected=true]{box-shadow:inset 3px 0 var(--go);background:var(--bg)}td button{padding:2px 8px}
+</style></head><body><main>
+<h1>Mix Prep</h1><p>Check your tracks and export a clean set for your mix session. Audio is processed on your device.</p>
+<label id="drop">Drop audio files here, or tap to choose<input id="file" type="file" accept="audio/*" multiple></label>
+<div class="opts">
+<label class="o">Sample rate<select id="rate"><option value="44100">44.1 kHz</option><option value="48000" selected>48 kHz</option><option value="96000">96 kHz</option></select></label>
+</div>
+<p>0 VU = −18 dBFS. Normalise aims each track at 0 VU, keeping its peak at or below −6 dBFS.</p>
+<button class="main" id="norm" disabled>Normalise all</button> <button id="save" disabled>Export normalised WAV (.zip)</button> <button id="clear">Clear list</button>
+<p id="status" role="status"></p><div id="wrap"><table id="tbl" hidden><thead><tr><th>#<th>Track<th>Type (guess)<th>Ch<th>Peak dBFS<th>RMS dBFS<th>VU<th>Warnings<th>Gain dB<th>Output name<th>Out peak<th>Out VU<th>Listen</tr></thead><tbody id="list"></tbody></table></div>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<script>
+const $=id=>document.getElementById(id);let files=[],tracks=[],dl=null,run=0;
+const db=x=>x>0?(20*Math.log10(x)).toFixed(1)+' dB':'silent';
+function analyze(name,buf){
+  let ch=[...Array(buf.numberOfChannels)].map((_,i)=>buf.getChannelData(i).slice()),peak=0,clip=0,dc=0;
+  for(const d of ch){let s=0;for(const v of d)s+=v;const m=s/d.length;dc=Math.max(dc,Math.abs(m));
+    for(let i=0;i<d.length;i++){if(Math.abs(d[i])>=.999)clip++;d[i]-=m;const a=Math.abs(d[i]);if(a>peak)peak=a}}
+  const env=[],k=1-Math.exp(-1/(buf.sampleRate*.065)),step=Math.round(buf.sampleRate/100);let y=0;
+  for(let i=0;i<ch[0].length;i++){let a=0;for(const d of ch)a+=Math.abs(d[i]);y+=k*(a/ch.length-y);if(i%step==0)env.push(y*Math.PI/2)}
+  const loud=env.filter(x=>x>.001).sort((a,b)=>a-b),ref=loud.length?loud[Math.floor(loud.length*.95)]:0;
+  const vu=ref?20*Math.log10(ref)+18:null;
+  const gain=ref&&peak?Math.min(-vu,-6-20*Math.log10(peak)):0;
+  let dual=ch.length==2&&ch[0].every((v,i)=>Math.abs(v-ch[1][i])<1e-4);
+  if(dual)ch=[ch[0]];
+  let sq=0;for(const d of ch)for(const v of d)sq+=v*v;
+  return{rms:Math.sqrt(sq/(ch.length*ch[0].length)),env,vu,gain,g:1,name,ch,peak,clip,dc,dual,rate:buf.sampleRate,dur:buf.duration}
+}
+async function load(){
+  stop();$('norm').disabled=true;const me=++run,rate=+$('rate').value,out=[],bad=[];$('save').disabled=true;
+  for(const f of files){
+    $('status').textContent='Reading '+f.name+'…';
+    try{const c=new OfflineAudioContext(1,1,rate);out.push(analyze(f.name,await c.decodeAudioData(await f.arrayBuffer())))}catch(e){bad.push(f.name)}
+    if(me!=run)return;
+  }
+  if(normed)out.forEach(apply);tracks=out;draw();
+  const uneven=new Set(out.map(t=>t.dur.toFixed(2))).size>1;
+  $('status').textContent=(bad.length?'Couldn’t read: '+bad.join(', ')+'. Try WAV. ':'')+(uneven?'Track lengths differ. Check that they all start at the same point.':'');
+  $('save').disabled=!out.length||!normed;
+}
+const clean=(n,i)=>String(i+1).padStart(2,'0')+'_'+(n.replace(/\.[^.]+$/,'').replace(/[^\p{L}\p{N}]+/gu,'_').replace(/^_|_$/g,'')||'track')+'.wav';
+const sign=x=>(x>=0?'+':'')+x.toFixed(1);
+function meter(c,vu){
+  if(!c)return;
+  const g=c.getContext('2d'),col=getComputedStyle(document.body).color;
+  const ang=v=>-2.27+1.4*Math.max(0,Math.min(1.05,(Math.pow(10,v/20)-.1)/1.313));
+  const at=(v,r)=>[150+r*Math.cos(ang(v)),150+r*Math.sin(ang(v))];
+  g.clearRect(0,0,300,120);g.font='11px system-ui';g.textAlign='center';
+  for(const v of [-20,-10,-7,-5,-3,0,3]){g.strokeStyle=g.fillStyle=v>0?'#d0452b':col;g.lineWidth=2;g.beginPath();g.moveTo(...at(v,112));g.lineTo(...at(v,122));g.stroke();g.fillText(v,...at(v,134))}
+  g.fillStyle=col;g.fillText('VU',150,90);
+  g.strokeStyle=col;g.beginPath();g.moveTo(150,150);g.lineTo(...at(vu,118));g.stroke();
+}
+let ac,src,timer,playing,normed=false;
+const apply=t=>t.g=Math.pow(10,t.gain/20);
+function stop(){if(src){src.onended=null;src.stop();src=null}cancelAnimationFrame(timer);if(playing){const p=playing;playing=null;p()}}
+function play(t,c,btn){
+  stop();ac=ac||new AudioContext();ac.resume();
+  const buf=ac.createBuffer(t.ch.length,t.ch[0].length,t.rate),gn=ac.createGain();
+  t.ch.forEach((d,i)=>buf.copyToChannel(d,i));gn.gain.value=t.g;
+  src=ac.createBufferSource();src.buffer=buf;src.connect(gn).connect(ac.destination);src.onended=stop;
+  const t0=ac.currentTime;src.start();btn.textContent='Stop';
+  playing=()=>{btn.textContent='Play';meter(c,level(t))};
+  (function tick(){const x=(t.env[Math.floor((ac.currentTime-t0)*100)]||0)*t.g;meter(c,x?20*Math.log10(x)+18:-40);timer=requestAnimationFrame(tick)})();
+}
+const level=t=>t.vu===null?-40:t.vu+20*Math.log10(t.g);
+const el=(n,text)=>{const e=document.createElement(n);if(text!==undefined)e.textContent=text;return e};
+const num=x=>x>0?(20*Math.log10(x)).toFixed(1):'–';
+const kinds=[[/kick|\bkik|\bkin\b|kout/i,'Kick'],[/snare|\bsn\b/i,'Snare'],[/hi.?hat|\bhh\b/i,'Hi-hat'],[/tom/i,'Tom'],[/\boh\b|overhead/i,'Overheads'],[/bass/i,'Bass'],[/bv|bg|back/i,'Backing vocal'],[/vox|voc|lead/i,'Vocal'],[/gtr|guitar/i,'Guitar'],[/key|piano|synth/i,'Keys']];
+const kind=n=>(kinds.find(k=>k[0].test(n.replace(/[_.-]/g,' ')))||[0,'–'])[1];
+function draw(){
+  stop();$('tbl').hidden=!tracks.length;
+  $('list').replaceChildren(...tracks.map((t,i)=>{
+    const tr=el('tr'),notes=[];
+    if(t.clip)notes.push('Clipped ×'+t.clip);
+    if(t.vu!==null&&t.gain<-t.vu-.1)notes.push('Peak limited');
+    if(t.dual)notes.push('Dual mono');if(t.dc>.002)notes.push('DC removed');if(t.vu===null)notes.push('Silent');
+    const btn=el('button','Play'),last=el('td');btn.onclick=()=>playing&&btn.textContent=='Stop'?stop():play(t,null,btn);last.append(btn);
+    const vu=t.vu===null?'–':sign(t.vu),w=el('td',notes.join(', ')||'–');if(notes.length)w.className='w';
+    tr.append(el('td',i+1),el('td',t.name),el('td',kind(t.name)),el('td',t.ch.length==1?'Mono':t.ch.length==2?'Stereo':t.ch.length),el('td',num(t.peak)),el('td',num(t.rms)),el('td',vu),w,el('td',sign(t.gain)),el('td',clean(t.name,i)),el('td',normed?num(t.peak*t.g):'–'),el('td',normed&&t.vu!==null?sign(level(t)):'–'),last);
+    return tr}));
+  $('norm').disabled=!tracks.length;
+}
+$('norm').onclick=()=>{normed=true;tracks.forEach(apply);draw();$('save').disabled=false;$('status').textContent='Normalised. Export to save the new levels.'};
+function wav(t,g){
+  const n=t.ch[0].length,k=t.ch.length,size=n*k*3,v=new DataView(new ArrayBuffer(44+size+(size&1)));
+  const str=(o,s)=>[...s].forEach((c,i)=>v.setUint8(o+i,c.charCodeAt(0)));
+  str(0,'RIFF');v.setUint32(4,v.byteLength-8,true);str(8,'WAVEfmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,k,true);
+  v.setUint32(24,t.rate,true);v.setUint32(28,t.rate*k*3,true);v.setUint16(32,k*3,true);v.setUint16(34,24,true);str(36,'data');v.setUint32(40,size,true);
+  let o=44;for(let i=0;i<n;i++)for(const d of t.ch){const x=Math.round(Math.max(-1,Math.min(1,d[i]*g))*8388607);v.setUint8(o,x);v.setUint8(o+1,x>>8);v.setUint8(o+2,x>>16);o+=3}
+  return v.buffer
+}
+$('save').onclick=async()=>{
+  $('save').disabled=true;$('status').textContent='Building your files…';
+  try{
+    const z=new JSZip();
+    tracks.forEach((t,i)=>z.file(clean(t.name,i),wav(t,t.g)));
+    const data=await z.generateAsync({type:'blob'});
+    if(dl)await dl.save({filename:'mix-prep-normalised.zip',data});
+    else{const a=document.createElement('a');a.href=URL.createObjectURL(data);a.download='mix-prep-normalised.zip';a.click()}
+    $('status').textContent='Export ready.';
+  }catch(e){$('status').textContent='Export didn’t finish. Try again, or with fewer files.'}
+  $('save').disabled=false;
+};
+const add=l=>{files.push(...l);load()};
+$('file').onchange=e=>{add([...e.target.files]);e.target.value=''};
+$('rate').onchange=load;
+$('clear').onclick=()=>{files=[];tracks=[];normed=false;load()};
+addEventListener('dragover',e=>e.preventDefault());
+addEventListener('drop',e=>{e.preventDefault();add([...e.dataTransfer.files])});
+window.claude?.use?.('downloads').then(d=>dl=d);
+</script></body></html>

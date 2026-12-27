@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Mix Prep</title>
+<title>MixNormalizer</title>
 <meta name="claude:search" content="Checks and prepares multitrack audio files for mixing. Drop in stems to see peaks, clipping, DC offset and dual mono, then export clean, numbered 24-bit WAV files.">
 <style>
 :root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);--bg:#e9edf0;--card:#fff;--ink:#17242d;--mute:#566772;--line:#c5ced5;--go:#0b6e69;--on:#fff;--warn:#a44b12}
@@ -19,7 +19,7 @@ li{background:var(--card);border-bottom:1px solid var(--line);padding:12px;overf
 canvas{width:100%;max-width:300px;display:block;color:var(--go)}small{color:var(--mute)}.w{color:var(--warn)}
 #wrap{overflow-x:auto}table{border-collapse:collapse;width:100%;background:var(--card);font-size:.82rem;font-variant-numeric:tabular-nums;white-space:nowrap}th,td{padding:7px 9px;border-bottom:1px solid var(--line);text-align:left}tr[aria-selected=true]{box-shadow:inset 3px 0 var(--go);background:var(--bg)}td button{padding:2px 8px}
 </style></head><body><main>
-<h1>Mix Prep</h1><p>Check your tracks and export a clean set for your mix session. Audio is processed on your device.</p>
+<h1>MixNormalizer</h1><p>Check your tracks and export a clean set for your mix session. Audio is processed on your device.</p>
 <label id="drop">Drop audio files here, or tap to choose<input id="file" type="file" accept="audio/*" multiple></label>
 <div class="opts">
 <label class="o">Sample rate<select id="rate"><option value="44100">44.1 kHz</option><option value="48000" selected>48 kHz</option><option value="96000">96 kHz</option></select></label>
@@ -115,8 +115,8 @@ $('save').onclick=async()=>{
     const z=new JSZip();
     tracks.forEach((t,i)=>z.file(clean(t.name,i),wav(t,t.g)));
     const data=await z.generateAsync({type:'blob'});
-    if(dl)await dl.save({filename:'mix-prep-normalised.zip',data});
-    else{const a=document.createElement('a');a.href=URL.createObjectURL(data);a.download='mix-prep-normalised.zip';a.click()}
+    if(dl)await dl.save({filename:'MixNormalizer.zip',data});
+    else{const a=document.createElement('a');a.href=URL.createObjectURL(data);a.download='MixNormalizer.zip';a.click()}
     $('status').textContent='Export ready.';
   }catch(e){$('status').textContent='Export didn’t finish. Try again, or with fewer files.'}
   $('save').disabled=false;
